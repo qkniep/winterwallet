@@ -25,6 +25,11 @@ impl<const N: usize> WinternitzPrivkey<N> {
 
     /// Return the privkey's `(N + 2) * 32` raw bytes (message scalars then
     /// checksum scalars), with no copy.
+    ///
+    /// # Security
+    /// This exposes raw secret key material. Only call it when you deliberately
+    /// need the bytes (e.g. signing internals, serialization for tests); never
+    /// route the result into logs or error messages.
     pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: #[repr(C)], all fields are [u8; _] with align 1, no padding.
         unsafe {
@@ -33,6 +38,19 @@ impl<const N: usize> WinternitzPrivkey<N> {
                 core::mem::size_of::<Self>(),
             )
         }
+    }
+
+    /// Return a [`Display`](core::fmt::Display) adapter that renders the **raw
+    /// secret scalars** as `0x`-prefixed hex.
+    ///
+    /// # Security
+    /// This deliberately reveals secret key material. It is the only way to
+    /// format the scalars as hex — `WinternitzPrivkey` implements no `Display`
+    /// and only a redacted `Debug`, so a stray `println!("{sk}")` fails to
+    /// compile rather than leaking the key. Reach for this only for explicit
+    /// backup/inspection, never in logging paths.
+    pub fn expose_secret_hex(&self) -> ExposedPrivkeyHex<'_, N> {
+        ExposedPrivkeyHex(self)
     }
 
     /// Sign a message. Consumes `self` so the same privkey can't be reused
@@ -91,10 +109,27 @@ impl<const N: usize> WinternitzPrivkey<N> {
     }
 }
 
-impl<const N: usize> core::fmt::Display for WinternitzPrivkey<N> {
+/// `WinternitzPrivkey` deliberately does **not** implement `Display`: a secret
+/// has no meaningful printable form, so omitting it turns a stray
+/// `println!("{sk}")` into a compile error rather than a silent leak. `Debug` is
+/// implemented but redacted, because it is auto-invoked — by `#[derive(Debug)]`
+/// on containing types, `dbg!`, and panic/assert messages — and so must be safe
+/// by construction. Use [`WinternitzPrivkey::expose_secret_hex`] for the hex.
+impl<const N: usize> core::fmt::Debug for WinternitzPrivkey<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "WinternitzPrivkey<{N}>([REDACTED])")
+    }
+}
+
+/// Hex adapter returned by [`WinternitzPrivkey::expose_secret_hex`]. Its
+/// `Display` renders the raw secret scalars as `0x`-prefixed hex; it exists so
+/// that exposing the secret is always an explicit, greppable call.
+pub struct ExposedPrivkeyHex<'a, const N: usize>(&'a WinternitzPrivkey<N>);
+
+impl<const N: usize> core::fmt::Display for ExposedPrivkeyHex<'_, N> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "0x")?;
-        for s in self.scalars.iter().chain(self.checksum.iter()) {
+        for s in self.0.scalars.iter().chain(self.0.checksum.iter()) {
             for b in s {
                 write!(f, "{:02x}", b)?;
             }

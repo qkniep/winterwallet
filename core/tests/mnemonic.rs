@@ -25,7 +25,7 @@ fn dump_first_privkey() {
     // Run: cargo test --test mnemonic dump_first_privkey -- --nocapture
     let kp = WinternitzKeypair::from_mnemonic(MNEMONIC, 0).expect("valid");
     let sk: WinternitzPrivkey<16> = kp.derive();
-    println!("{}", sk);
+    println!("{}", sk.expose_secret_hex());
 }
 
 // Canonical N=16 privkey for MNEMONIC at wallet=0, parent=0, child=0.
@@ -80,4 +80,33 @@ fn derive_matches_canonical_scalars() {
 #[test]
 fn rejects_garbage_mnemonic() {
     assert!(WinternitzKeypair::seed("not real bip39 words at all").is_err());
+}
+
+#[test]
+fn privkey_debug_is_redacted_and_hex_is_explicit() {
+    let kp = WinternitzKeypair::from_mnemonic(MNEMONIC, 0).expect("valid");
+    let sk: WinternitzPrivkey<16> = kp.derive();
+
+    let first_scalar_hex: String =
+        sk.as_bytes()[..32].iter().map(|b| format!("{b:02x}")).collect();
+
+    // The explicit accessor exposes the real scalars...
+    let secret_hex = format!("{}", sk.expose_secret_hex());
+    assert!(secret_hex.contains(&first_scalar_hex));
+
+    // ...but Debug must not. (`WinternitzPrivkey` intentionally has no `Display`,
+    // so `format!("{sk}")` would not even compile.)
+    let rendered = format!("{sk:?}");
+    assert!(rendered.contains("REDACTED"), "expected redaction, got {rendered}");
+    assert!(!rendered.contains(&first_scalar_hex), "secret leaked: {rendered}");
+}
+
+#[test]
+fn keypair_debug_redacts_secrets_but_shows_position() {
+    let kp = WinternitzKeypair::from_mnemonic_at(MNEMONIC, 7, 3, 5).expect("valid");
+    let rendered = format!("{kp:?}");
+    assert!(rendered.contains("wallet: 7"));
+    assert!(rendered.contains("parent: 3"));
+    assert!(rendered.contains("child: 5"));
+    assert!(rendered.contains("[REDACTED]"));
 }

@@ -40,7 +40,7 @@ pub use pubkey::{WinternitzPubkey, WinternitzRoot};
 pub use signature::WinternitzSignature;
 
 #[cfg(not(any(target_arch = "bpf", target_os = "solana")))]
-pub use privkey::WinternitzPrivkey;
+pub use privkey::{ExposedPrivkeyHex, WinternitzPrivkey};
 
 #[cfg(not(any(target_arch = "bpf", target_os = "solana")))]
 pub use keypair::WinternitzKeypair;

@@ -264,3 +264,18 @@ impl WinternitzKeypair {
         self.child = 0;
     }
 }
+
+/// Prints only the non-secret position; the `key` and `chain_code` are redacted
+/// so a stray `{kp:?}` cannot leak the master secret. This manual impl also
+/// keeps a future `#[derive(Debug)]` on a containing struct from exposing it.
+impl core::fmt::Debug for WinternitzKeypair {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("WinternitzKeypair")
+            .field("wallet", &self.wallet)
+            .field("parent", &self.parent)
+            .field("child", &self.child)
+            .field("key", &"[REDACTED]")
+            .field("chain_code", &"[REDACTED]")
+            .finish()
+    }
+}
