@@ -166,21 +166,25 @@ impl WinternitzKeypair {
             2048,
             &mut seed,
         );
+        salt.zeroize();
         seed
     }
 
     fn from_mnemonic_unchecked(mnemonic: &str, wallet: u32) -> WinternitzKeypair {
-        let seed = Self::raw_seed(mnemonic, "");
+        let mut seed = Self::raw_seed(mnemonic, "");
 
         let mut mac = <Hmac<Sha512>>::new_from_slice(b"Winternitz seed")
             .expect("HMAC accepts any key length");
         mac.update(&seed);
-        let i = mac.finalize().into_bytes();
+        let mut i = mac.finalize().into_bytes();
 
         let mut key = [0u8; 32];
         let mut chain_code = [0u8; 32];
         key.copy_from_slice(&i[..32]);
         chain_code.copy_from_slice(&i[32..]);
+
+        seed.zeroize();
+        i.as_mut_slice().zeroize();
 
         WinternitzKeypair {
             key,
@@ -191,19 +195,27 @@ impl WinternitzKeypair {
         }
     }
 
-    fn derive_child(key: &[u8; 32], chain_code: &[u8; 32], index: u32) -> ([u8; 32], [u8; 32]) {
+    /// Derive one hardened child, writing the 32-byte key into `out_key` and the
+    /// 32-byte chain code into `out_chain`. Output goes into caller-owned buffers
+    /// (rather than being returned by value) so the caller controls their
+    /// lifetime and zeroization; the intermediate HMAC block is zeroized here.
+    fn derive_child(
+        key: &[u8; 32],
+        chain_code: &[u8; 32],
+        index: u32,
+        out_key: &mut [u8; 32],
+        out_chain: &mut [u8; 32],
+    ) {
         let mut mac =
             <Hmac<Sha512>>::new_from_slice(chain_code).expect("HMAC accepts any key length");
         mac.update(&[0u8]);
         mac.update(key);
         mac.update(&(index | 0x8000_0000).to_be_bytes());
-        let i = mac.finalize().into_bytes();
+        let mut i = mac.finalize().into_bytes();
 
-        let mut child_key = [0u8; 32];
-        let mut child_chain = [0u8; 32];
-        child_key.copy_from_slice(&i[..32]);
-        child_chain.copy_from_slice(&i[32..]);
-        (child_key, child_chain)
+        out_key.copy_from_slice(&i[..32]);
+        out_chain.copy_from_slice(&i[32..]);
+        i.as_mut_slice().zeroize();
     }
 
     /// Derive the privkey at the current `(wallet, parent, child)` position.
@@ -213,20 +225,30 @@ impl WinternitzKeypair {
     pub fn derive<const N: usize>(&self) -> WinternitzPrivkey<N> {
         const { crate::assert_n::<N>() };
         let (mut k, mut c) = (self.key, self.chain_code);
+        let mut nk = [0u8; 32];
+        let mut nc = [0u8; 32];
         for idx in [self.wallet, self.parent, self.child] {
-            let (nk, nc) = Self::derive_child(&k, &c, idx);
-            k = nk;
-            c = nc;
+            Self::derive_child(&k, &c, idx, &mut nk, &mut nc);
+            k.copy_from_slice(&nk);
+            c.copy_from_slice(&nc);
         }
 
+        // Leaf children only contribute their key half; the chain half is unused
+        // but still secret, so derive it into a scratch buffer we zeroize below.
+        let mut scratch_chain = [0u8; 32];
         let mut scalars = [[0u8; 32]; N];
         for (i, slot) in scalars.iter_mut().enumerate() {
-            *slot = Self::derive_child(&k, &c, i as u32).0;
+            Self::derive_child(&k, &c, i as u32, slot, &mut scratch_chain);
         }
-        let checksum = [
-            Self::derive_child(&k, &c, N as u32).0,
-            Self::derive_child(&k, &c, (N + 1) as u32).0,
-        ];
+        let mut checksum = [[0u8; 32]; 2];
+        Self::derive_child(&k, &c, N as u32, &mut checksum[0], &mut scratch_chain);
+        Self::derive_child(&k, &c, (N + 1) as u32, &mut checksum[1], &mut scratch_chain);
+
+        k.zeroize();
+        c.zeroize();
+        nk.zeroize();
+        nc.zeroize();
+        scratch_chain.zeroize();
 
         WinternitzPrivkey::new(scalars, checksum)
     }
